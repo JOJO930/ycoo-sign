@@ -26,9 +26,9 @@ const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/6
 
 // ===== 配置区（改这里，改完重新上传脚本）=====
 const ENABLE_SIGN = true;       // 是否每日签到
-const ENABLE_POST = true;      // 是否自动发帖（灌水有封号风险，慎开）
-const POST_TITLE = "打卡";   // 发帖标题
-const POST_CONTENT = "打卡。"; // 发帖正文
+const ENABLE_POST = false;      // 是否自动发帖（灌水有封号风险，慎开）
+const POST_TITLE = "每日打卡";   // 发帖标题
+const POST_CONTENT = "打卡，签到。"; // 发帖正文
 const POST_FID = "96";          // 版块：96=休闲专区(灌水区/打卡区)
 const POST_TYPEID = "36";       // 分类：36=日常打卡
 // ==============================================
@@ -220,13 +220,49 @@ async function doPost(cookie) {
 }
 
 // ============ 模式 B：定时任务（签到 + 发帖） ============
+// 随机时间方案：cron 每小时跑一次，脚本内按日期去重，
+//   当天首次成功即视为「当天任意时间」完成，后续自动跳过。
+
+function todayStr() {
+  const d = new Date();
+  const p = (n) => (n < 10 ? "0" + n : n);
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function getHour() { return new Date().getHours(); }
+
 async function runTask() {
-  // Cookie 从本地持久化读取（rewrite 抓取时写入）
   const cookie = (readStore("ycoo_cookie") || "").trim();
   if (!cookie) {
     notify("源论坛", "失败", "无 Cookie，请先浏览器登录一次");
     $done();
     return;
+  }
+
+  // 运行时间窗（小时，含端点）：默认全天 0-23，可改成如 8-20
+  const START_HOUR = 9;
+  const END_HOUR = 10;
+  const h = getHour();
+  if (h < START_HOUR || h > END_HOUR) {
+    log(`当前 ${h} 点不在运行窗口 ${START_HOUR}-${END_HOUR}，跳过`);
+    $done();
+    return;
+  }
+
+  const today = todayStr();
+  const lastDone = readStore("ycoo_last_done"); // 上次完成日期
+  if (lastDone === today) {
+    log("今天已签到，跳过");
+    $done();
+    return;
+  }
+
+  // 可选：窗口内加随机延迟，进一步分散触发时间
+  const RANDOM_DELAY = true;
+  if (RANDOM_DELAY) {
+    const delay = Math.floor(Math.random() * 59 * 60 * 1000); // 0~59分钟 → 9:00-9:59 随机
+    log(`随机延迟 ${Math.round(delay / 1000)} 秒`);
+    await new Promise((r) => setTimeout(r, delay));
   }
 
   if (ENABLE_SIGN) {
@@ -236,10 +272,24 @@ async function runTask() {
   }
 
   if (ENABLE_POST) {
-    await doPost(cookie);
+    const POST_COUNT = 3;                 // 发帖次数
+    const POST_MIN_GAP = 60;              // 每次间隔下限（秒）
+    const POST_MAX_GAP = 600;             // 每次间隔上限（秒）
+    for (let i = 0; i < POST_COUNT; i++) {
+      log(`发帖第 ${i + 1}/${POST_COUNT} 次`);
+      await doPost(cookie);
+      if (i < POST_COUNT - 1) {
+        const gap = POST_MIN_GAP + Math.floor(Math.random() * (POST_MAX_GAP - POST_MIN_GAP + 1));
+        log(`等待 ${gap} 秒后再发`);
+        await new Promise((r) => setTimeout(r, gap * 1000));
+      }
+    }
   } else {
     log("发帖已关闭");
   }
+
+  // 标记今天已处理
+  writeStore("ycoo_last_done", today);
 
   $done();
 }
