@@ -1,56 +1,44 @@
 /**
- * 源论坛 (ycoo.net) 全能脚本 — Quantumult X + BoxJs
+ * 源论坛 (ycoo.net) 全能脚本 — Quantumult X
  * 功能：Cookie 自动抓取 / 每日签到 / 自动发帖（灌水区打卡）
  *
  * ─────────────────────────────────────────────
- * BoxJs 数据（key = 值）：
- *   ycoo_cookie  : 登录 Cookie（rewrite 自动写入，可手动改）
- *   ycoo_sign    : 是否签到  1/0（默认 1）
- *   ycoo_post    : 是否发帖  1/0（默认 0，慎开）
- *   ycoo_post_title  : 发帖标题（默认「每日打卡」）
- *   ycoo_post_content: 发帖正文
- *   ycoo_post_fid    : 发帖版块 fid（默认 96 休闲专区）
- *   ycoo_post_typeid : 分类 id（默认 36 日常打卡）
+ * 配置：改脚本顶部「配置区」常量（改完重新上传）
+ *   ENABLE_SIGN   : 是否每日签到（true/false）
+ *   ENABLE_POST   : 是否自动发帖（true/false，慎开）
+ *   POST_TITLE    : 发帖标题
+ *   POST_CONTENT  : 发帖正文
+ *   POST_FID      : 版块 fid（96=休闲专区）
+ *   POST_TYPEID   : 分类 id（36=日常打卡）
  * ─────────────────────────────────────────────
  *
- * 触发分发（单文件三用）：
+ * 触发分发（单文件两用）：
  *   [rewrite_local]  ^https?://ycoo\.net/ url script-request-header ycoo.js
- *       → 抓 Cookie 写入 BoxJs
+ *       → 抓 Cookie 写入本地存储
  *   [task_local]  0 8 * * * .../ycoo.js, tag=源论坛任务
- *       → 按 BoxJs 开关执行签到 + 发帖
+ *       → 执行签到 + 发帖
  *
- * 依赖：BoxJs（需装 BoxJs 重写），否则退回 $prefs 本地存储。
+ * Cookie 存储：$persistentStore / $prefs 本地持久化，与 BoxJs 无关。
  */
 
 // ============ 全局 ============
 const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
-const BOXJS_API = "http://boxjs.com"; // 本机 BoxJs 地址，按实际改
 
-const DEFAULT_DATA = {
-  ycoo_cookie: "",
-  ycoo_sign: "1",
-  ycoo_post: "0",
-  ycoo_post_title: "每日打卡",
-  ycoo_post_content: "打卡，签到。",
-  ycoo_post_fid: "96",
-  ycoo_post_typeid: "36",
-};
-
-// 缓存数据
-let DATA = { ...DEFAULT_DATA };
+// ===== 配置区（改这里，改完重新上传脚本）=====
+const ENABLE_SIGN = true;       // 是否每日签到
+const ENABLE_POST = false;      // 是否自动发帖（灌水有封号风险，慎开）
+const POST_TITLE = "每日打卡";   // 发帖标题
+const POST_CONTENT = "打卡，签到。"; // 发帖正文
+const POST_FID = "96";          // 版块：96=休闲专区(灌水区/打卡区)
+const POST_TYPEID = "36";       // 分类：36=日常打卡
+// ==============================================
 
 function log(msg) { console.log(`[ycoo] ${msg}`); }
 function notify(t, s, b) { $notify(t, s, b); }
 
-// ============ BoxJs 数据层 ============
-// 读：优先 BoxJs 全局 boxjs.get / $persistentStore，回退 $prefs
+// ============ 存储层 ============
+// 读：优先 $persistentStore，回退 $prefs
 function readStore(key) {
-  try {
-    if (typeof boxjs !== "undefined" && boxjs.get) {
-      const v = boxjs.get(key);
-      if (v !== undefined && v !== null) return String(v);
-    }
-  } catch (e) {}
   try {
     if (typeof $persistentStore !== "undefined") {
       const v = $persistentStore.read(key);
@@ -66,49 +54,15 @@ function readStore(key) {
 
 function writeStore(key, value) {
   const v = String(value);
-  // 三层全部写入，确保至少一层持久化成功（不提前 return）
-  try {
-    if (typeof boxjs !== "undefined" && boxjs.set) { boxjs.set(key, v); }
-  } catch (e) {}
+  // 两层全部写入，确保至少一层持久化成功
   try {
     if (typeof $persistentStore !== "undefined") { $persistentStore.write(v, key); }
   } catch (e) {}
   try { $prefs.setValueForKey(v, key); } catch (e) {}
 }
 
-// 从 BoxJs API 拉取数据（task 模式用）
-function loadDataFromBoxJs() {
-  return new Promise((resolve) => {
-    const url = `${BOXJS_API}/api/data?keys=${Object.keys(DEFAULT_DATA).join(",")}`;
-    $task.fetch({ url, timeout: 5 }).then(
-      (r) => {
-        try {
-          const j = typeof r.body === "string" ? JSON.parse(r.body) : r.body;
-          const map = (j && j.data) || j || {};
-          Object.keys(DEFAULT_DATA).forEach((k) => {
-            if (map[k] !== undefined && map[k] !== null) DATA[k] = String(map[k]);
-          });
-        } catch (e) {}
-        resolve();
-      },
-      () => resolve()
-    );
-  });
-}
-
-// 同步 boxjs 对象到 BoxJs（供 BoxJs 面板初始化显示）
-function syncToBoxJs() {
-  try {
-    if (typeof boxjs !== "undefined" && boxjs.set) {
-      Object.keys(DEFAULT_DATA).forEach((k) => boxjs.set(k, DATA[k]));
-    }
-  } catch (e) {}
-}
-
 // ============ 模式 A：抓 Cookie（rewrite） ============
 function captureCookie() {
-  log(`[DEBUG] 触发抓取，URL=${$request ? $request.url : "无"}`);
-  log(`[DEBUG] 头部键=${$request && $request.headers ? Object.keys($request.headers).join(",") : "无"}`);
   const c = ($request && $request.headers)
     ? ($request.headers["Cookie"] || $request.headers["cookie"] || "")
     : "";
@@ -117,12 +71,10 @@ function captureCookie() {
     $done();
     return;
   }
-  DATA.ycoo_cookie = c;
   writeStore("ycoo_cookie", c);
-  syncToBoxJs();
   const preview = c.length > 80 ? c.slice(0, 80) + "..." : c;
   notify("源论坛", "Cookie 已更新", preview);
-  log("Cookie 已保存到 BoxJs");
+  log("Cookie 已保存");
   $done();
 }
 
@@ -190,10 +142,10 @@ async function doSign(cookie) {
 
 // ============ 发帖 ============
 async function doPost(cookie) {
-  const fid = DATA.ycoo_post_fid || "96";
-  const typeid = DATA.ycoo_post_typeid || "36";
-  const title = DATA.ycoo_post_title || "每日打卡";
-  const content = DATA.ycoo_post_content || "打卡，签到。";
+  const fid = POST_FID || "96";
+  const typeid = POST_TYPEID || "36";
+  const title = POST_TITLE || "每日打卡";
+  const content = POST_CONTENT || "打卡，签到。";
 
   const base = "https://ycoo.net/forum.php?mod=post&action=newthread";
   const getUrl = `${base}&fid=${fid}`;
@@ -269,27 +221,21 @@ async function doPost(cookie) {
 
 // ============ 模式 B：定时任务（签到 + 发帖） ============
 async function runTask() {
-  // 优先读本地持久化（与抓取写入同一层），BoxJs API 仅作补充
-  Object.keys(DEFAULT_DATA).forEach((k) => {
-    const v = readStore(k);
-    if (v !== "") DATA[k] = v;
-  });
-  await loadDataFromBoxJs(); // BoxJs API 有值则覆盖
-
-  const cookie = (DATA.ycoo_cookie || "").trim();
+  // Cookie 从本地持久化读取（rewrite 抓取时写入）
+  const cookie = (readStore("ycoo_cookie") || "").trim();
   if (!cookie) {
     notify("源论坛", "失败", "无 Cookie，请先浏览器登录一次");
     $done();
     return;
   }
 
-  if (DATA.ycoo_sign !== "0") {
+  if (ENABLE_SIGN) {
     await doSign(cookie);
   } else {
     log("签到已关闭");
   }
 
-  if (DATA.ycoo_post === "1") {
+  if (ENABLE_POST) {
     await doPost(cookie);
   } else {
     log("发帖已关闭");
