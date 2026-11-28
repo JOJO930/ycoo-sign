@@ -26,9 +26,9 @@ const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/6
 
 // ===== 配置区（改这里，改完重新上传脚本）=====
 const ENABLE_SIGN = true;       // 是否每日签到
-const ENABLE_POST = false;      // 是否自动发帖（灌水有封号风险，慎开）
-const POST_TITLE = "每日打卡";   // 发帖标题
-const POST_CONTENT = "打卡，签到。"; // 发帖正文
+const ENABLE_POST = true;      // 是否自动发帖（灌水有封号风险，慎开）
+const POST_TITLE = "打卡";   // 发帖标题
+const POST_CONTENT = "打卡。"; // 发帖正文
 const POST_FID = "96";          // 版块：96=休闲专区(灌水区/打卡区)
 const POST_TYPEID = "36";       // 分类：36=日常打卡
 // ==============================================
