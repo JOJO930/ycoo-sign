@@ -1,0 +1,75 @@
+{
+  "id": "ycoo.net",
+  "name": "源论坛",
+  "author": "JOJO930",
+  "icon": "https://ycoo.net/favicon.ico",
+  "repo": "https://github.com/JOJO930/ycoo-sign",
+  "apps": [
+    {
+      "id": "ycoo",
+      "name": "源论坛签到与发帖",
+      "keys": [
+        "ycoo_cookie",
+        "ycoo_sign",
+        "ycoo_post",
+        "ycoo_post_title",
+        "ycoo_post_content",
+        "ycoo_post_fid",
+        "ycoo_post_typeid"
+      ],
+      "author": "JOJO930",
+      "repo": "https://github.com/JOJO930/ycoo-sign",
+      "settings": [
+        {
+          "id": "ycoo_cookie",
+          "name": "登录 Cookie",
+          "val": "",
+          "type": "textarea",
+          "desc": "浏览器登录 ycoo.net 后由重写脚本自动抓取，也可手动粘贴完整 Cookie"
+        },
+        {
+          "id": "ycoo_sign",
+          "name": "开启每日签到",
+          "val": "1",
+          "type": "boolean",
+          "desc": "1=签到，0=关闭"
+        },
+        {
+          "id": "ycoo_post",
+          "name": "开启自动发帖",
+          "val": "0",
+          "type": "boolean",
+          "desc": "1=发帖，0=关闭。发帖有灌水封号风险，慎开"
+        },
+        {
+          "id": "ycoo_post_title",
+          "name": "发帖标题",
+          "val": "每日打卡",
+          "type": "text",
+          "desc": "自动发帖的帖子标题"
+        },
+        {
+          "id": "ycoo_post_content",
+          "name": "发帖正文",
+          "val": "打卡，签到。",
+          "type": "textarea",
+          "desc": "自动发帖的正文内容"
+        },
+        {
+          "id": "ycoo_post_fid",
+          "name": "发帖版块 fid",
+          "val": "96",
+          "type": "text",
+          "desc": "96=休闲专区(灌水区/打卡区)"
+        },
+        {
+          "id": "ycoo_post_typeid",
+          "name": "分类 id",
+          "val": "36",
+          "type": "text",
+          "desc": "36=日常打卡"
+        }
+      ]
+    }
+  ]
+}
