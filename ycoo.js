@@ -66,11 +66,12 @@ function readStore(key) {
 
 function writeStore(key, value) {
   const v = String(value);
+  // 三层全部写入，确保至少一层持久化成功（不提前 return）
   try {
-    if (typeof boxjs !== "undefined" && boxjs.set) { boxjs.set(key, v); return; }
+    if (typeof boxjs !== "undefined" && boxjs.set) { boxjs.set(key, v); }
   } catch (e) {}
   try {
-    if (typeof $persistentStore !== "undefined") { $persistentStore.write(v, key); return; }
+    if (typeof $persistentStore !== "undefined") { $persistentStore.write(v, key); }
   } catch (e) {}
   try { $prefs.setValueForKey(v, key); } catch (e) {}
 }
@@ -106,6 +107,8 @@ function syncToBoxJs() {
 
 // ============ 模式 A：抓 Cookie（rewrite） ============
 function captureCookie() {
+  log(`[DEBUG] 触发抓取，URL=${$request ? $request.url : "无"}`);
+  log(`[DEBUG] 头部键=${$request && $request.headers ? Object.keys($request.headers).join(",") : "无"}`);
   const c = ($request && $request.headers)
     ? ($request.headers["Cookie"] || $request.headers["cookie"] || "")
     : "";
@@ -266,7 +269,12 @@ async function doPost(cookie) {
 
 // ============ 模式 B：定时任务（签到 + 发帖） ============
 async function runTask() {
-  await loadDataFromBoxJs();
+  // 优先读本地持久化（与抓取写入同一层），BoxJs API 仅作补充
+  Object.keys(DEFAULT_DATA).forEach((k) => {
+    const v = readStore(k);
+    if (v !== "") DATA[k] = v;
+  });
+  await loadDataFromBoxJs(); // BoxJs API 有值则覆盖
 
   const cookie = (DATA.ycoo_cookie || "").trim();
   if (!cookie) {
