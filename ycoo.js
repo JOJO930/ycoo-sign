@@ -4,19 +4,22 @@
  *
  * ─────────────────────────────────────────────
  * 配置：改脚本顶部「配置区」常量（改完重新上传）
- *   ENABLE_SIGN   : 是否每日签到（true/false）
- *   ENABLE_POST   : 是否自动发帖（true/false，慎开）
- *   POST_TITLE    : 发帖标题
- *   POST_CONTENT  : 发帖正文
- *   POST_FID      : 版块 fid（96=休闲专区）
- *   POST_TYPEID   : 分类 id（36=日常打卡）
+ *   ENABLE_SIGN        : 是否每日签到（true/false）
+ *   ENABLE_POST        : 是否发帖到灌水区（true/false）
+ *   POST_TITLE         : 灌水区发帖标题
+ *   POST_CONTENT       : 灌水区发帖正文
+ *   POST_FID           : 灌水区 fid（140=灌水区，休闲专区子版块）
+ *   ENABLE_GROUP_POST  : 是否发帖到戒欲吧（true/false）
+ *   GROUP_FID          : 戒欲吧 fid（130）
+ *   GROUP_CONTENT      : 戒欲吧发帖内容
+ *   GROUP_TYPEID_NAME  : 戒欲吧主题分类名（自动匹配）
  * ─────────────────────────────────────────────
  *
  * 触发分发（单文件两用）：
  *   [rewrite_local]  ^https?://ycoo\.net/ url script-request-header ycoo.js
  *       → 抓 Cookie 写入本地存储
- *   [task_local]  0 8 * * * .../ycoo.js, tag=源论坛任务
- *       → 执行签到 + 发帖
+ *   [task_local]  0 9 * * * .../ycoo.js, tag=源论坛任务
+ *       → 执行签到 + 灌水区发帖 + 戒欲吧发帖
  *
  * Cookie 存储：$persistentStore / $prefs 本地持久化，与 BoxJs 无关。
  */
@@ -26,11 +29,16 @@ const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/6
 
 // ===== 配置区（改这里，改完重新上传脚本）=====
 const ENABLE_SIGN = true;       // 是否每日签到
-const ENABLE_POST = true;      // 是否自动发帖（灌水有封号风险，慎开）
-const POST_TITLE = "打卡";   // 发帖标题
-const POST_CONTENT = "打卡。"; // 发帖正文
-const POST_FID = "96";          // 版块：96=休闲专区(灌水区/打卡区)
-const POST_TYPEID = "36";       // 分类：36=日常打卡
+const ENABLE_POST = true;       // 是否自动发帖到灌水区（慎开）
+const POST_TITLE = "每日打卡";   // 灌水区发帖标题
+const POST_CONTENT = "打卡，签到。"; // 灌水区发帖正文
+const POST_FID = "140";         // 灌水区版块：140=灌水区(休闲专区子版块)
+
+// 圈子「戒欲吧」发帖配置
+const ENABLE_GROUP_POST = true; // 是否自动发帖到戒欲吧（慎开）
+const GROUP_FID = "130";         // 圈子 fid：130=戒欲吧
+const GROUP_CONTENT = "打卡";     // 圈子发帖内容
+const GROUP_TYPEID_NAME = "戒欲打卡"; // 圈子主题分类名（脚本自动匹配 typeid）
 // ==============================================
 
 function log(msg) { console.log(`[ycoo] ${msg}`); }
@@ -142,8 +150,7 @@ async function doSign(cookie) {
 
 // ============ 发帖 ============
 async function doPost(cookie) {
-  const fid = POST_FID || "96";
-  const typeid = POST_TYPEID || "36";
+  const fid = POST_FID || "140";
   const title = POST_TITLE || "每日打卡";
   const content = POST_CONTENT || "打卡，签到。";
 
@@ -182,7 +189,6 @@ async function doPost(cookie) {
     `&fid=${fid}` +
     `&subject=${encodeURIComponent(title)}` +
     `&message=${encodeURIComponent(content)}` +
-    `&typeid=${typeid}` +
     `&allownoticeauthor=1` +
     `&usesig=1` +
     `&topicsubmit=yes`;
@@ -216,6 +222,96 @@ async function doPost(cookie) {
     notify("源论坛发帖", "失败", "触发发帖频率限制");
   } else {
     notify("源论坛发帖", "待确认", "已提交，请到论坛确认");
+  }
+}
+
+// ============ 圈子发帖（戒欲吧） ============
+async function doGroupPost(cookie) {
+  const fid = GROUP_FID || "130";
+  const content = GROUP_CONTENT || "打卡";
+
+  const base = "https://ycoo.net/group.php?mod=post&action=newthread";
+  const getUrl = `${base}&fid=${fid}`;
+
+  let resp;
+  try {
+    resp = await fetch({
+      url: getUrl,
+      headers: { "Cookie": cookie, "User-Agent": UA },
+      timeout: 15,
+    });
+  } catch (e) { resp = { error: e }; }
+
+  if (!resp || resp.error || resp.statusCode !== 200) {
+    notify("戒欲吧发帖", "失败", `打开发帖页失败: ${resp ? resp.statusCode : "网络错误"}`);
+    return;
+  }
+
+  const body = resp.body || "";
+  const m = body.match(/formhash" value="([0-9a-zA-Z]+)"/) || body.match(/name="formhash" value="([0-9a-zA-Z]+)"/);
+  if (!m) {
+    if (/login|登录|安全提问/.test(body)) {
+      notify("戒欲吧发帖", "失败", "Cookie 失效或无权发帖");
+    } else {
+      notify("戒欲吧发帖", "失败", "未提取到 formhash");
+    }
+    return;
+  }
+  const formhash = m[1];
+
+  // 自动匹配分类「戒欲打卡」的 typeid
+  let typeid = "";
+  const optRe = new RegExp(`<option[^>]*value=["'](\\d+)["'][^>]*>\\s*${GROUP_TYPEID_NAME}\\s*<`, "i");
+  const om = body.match(optRe);
+  if (om) {
+    typeid = om[1];
+    log(`圈子分类 typeid = ${typeid} (${GROUP_TYPEID_NAME})`);
+  } else {
+    log("未匹配到分类，可能无需分类或不匹配");
+  }
+
+  const bodyData =
+    `formhash=${encodeURIComponent(formhash)}` +
+    `&posttime=${Math.floor(Date.now() / 1000)}` +
+    `&fid=${fid}` +
+    `&subject=${encodeURIComponent(content)}` +
+    `&message=${encodeURIComponent(content)}` +
+    (typeid ? `&typeid=${typeid}` : "") +
+    `&allownoticeauthor=1` +
+    `&usesig=1` +
+    `&topicsubmit=yes`;
+
+  let r2;
+  try {
+    r2 = await fetch({
+      url: `${base}&fid=${fid}&extra=&topicsubmit=yes`,
+      method: "POST",
+      headers: {
+        "Cookie": cookie,
+        "User-Agent": UA,
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Referer": getUrl,
+        "Origin": "https://ycoo.net",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      body: bodyData,
+      timeout: 20,
+    });
+  } catch (e) { r2 = { error: e }; }
+
+  const b2 = r2 && r2.body ? r2.body : "";
+  if (r2 && r2.error) {
+    notify("戒欲吧发帖", "失败", "提交请求网络错误");
+  } else if (/thread-\d+/.test(b2) || /发表于|主题已发布/.test(b2)) {
+    notify("戒欲吧发帖", "成功", `已发布「${content}」`);
+  } else if (/验证码|验证问答|captcha|seccode/.test(b2)) {
+    notify("戒欲吧发帖", "失败", "需要验证码，请手动发帖");
+  } else if (/间隔|稍后|频繁|过快|限制/.test(b2)) {
+    notify("戒欲吧发帖", "失败", "触发发帖频率限制");
+  } else if (/请选择|分类|主题分类/.test(b2)) {
+    notify("戒欲吧发帖", "失败", "分类未正确匹配，请检查分类名");
+  } else {
+    notify("戒欲吧发帖", "待确认", "已提交，请到圈子确认");
   }
 }
 
@@ -286,6 +382,23 @@ async function runTask() {
     }
   } else {
     log("发帖已关闭");
+  }
+
+  if (ENABLE_GROUP_POST) {
+    const GROUP_POST_COUNT = 3;           // 戒欲吧发帖次数
+    const GROUP_MIN_GAP = 60;             // 每次间隔下限（秒）
+    const GROUP_MAX_GAP = 600;            // 每次间隔上限（秒）
+    for (let i = 0; i < GROUP_POST_COUNT; i++) {
+      log(`戒欲吧发帖第 ${i + 1}/${GROUP_POST_COUNT} 次`);
+      await doGroupPost(cookie);
+      if (i < GROUP_POST_COUNT - 1) {
+        const gap = GROUP_MIN_GAP + Math.floor(Math.random() * (GROUP_MAX_GAP - GROUP_MIN_GAP + 1));
+        log(`等待 ${gap} 秒后再发`);
+        await new Promise((r) => setTimeout(r, gap * 1000));
+      }
+    }
+  } else {
+    log("戒欲吧发帖已关闭");
   }
 
   // 标记今天已处理
