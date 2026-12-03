@@ -31,14 +31,14 @@ const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/6
 const ENABLE_SIGN = true;       // 是否每日签到
 const ENABLE_POST = true;       // 是否自动发帖到灌水区（慎开）
 const POST_TITLE = "每日打卡";   // 灌水区发帖标题
-const POST_CONTENT = "打卡，签到。"; // 灌水区发帖正文
+const POST_CONTENT = "打卡"; // 灌水区发帖正文
 const POST_FID = "140";         // 灌水区版块：140=灌水区(休闲专区子版块)
 
 // 圈子「戒欲吧」发帖配置
 const ENABLE_GROUP_POST = true; // 是否自动发帖到戒欲吧（慎开）
 const GROUP_FID = "130";         // 圈子 fid：130=戒欲吧
 const GROUP_CONTENT = "打卡";     // 圈子发帖内容
-const GROUP_TYPEID_NAME = "戒欲打卡"; // 圈子主题分类名（脚本自动匹配 typeid）
+const GROUP_TYPEID_NAME = "打卡"; // 圈子主题分类名（脚本自动匹配 typeid）
 // ==============================================
 
 function log(msg) { console.log(`[ycoo] ${msg}`); }
